@@ -24,9 +24,9 @@ The script:
 
 Hardcoded parameters:
   SAMPLERATE = 22050
-  GRID_SIZE  = 1080
+  GRID_SIZE = (1920, 1080)
   MAX_SHIFT_S = 10.0
-  MIN_FPS = 10.0
+  MIN_FPS = 30.0
   MIN_PEAK = 0.15  # normalized peak corr threshold (heuristic)
 """
 
@@ -50,7 +50,7 @@ SPREADSHEET_NAME = "2024AgileCupMetadata_ScribeNotes_CameraInfo.xlsx"
 SAMPLERATE = 22050
 GRID_SIZE = (1920, 1080)
 MAX_SHIFT_S = 10.0
-MIN_FPS = 10.0
+MIN_FPS = 30.0
 MIN_PEAK = 0.15
 
 DIR_MAP = {
