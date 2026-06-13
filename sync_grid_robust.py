@@ -48,7 +48,7 @@ from scipy.signal import fftconvolve
 # ------------------ Config ------------------
 SPREADSHEET_NAME = "2024AgileCupMetadata_ScribeNotes_CameraInfo.xlsx"
 SAMPLERATE = 22050
-GRID_SIZE = 1080
+GRID_SIZE = (1920, 1080)
 MAX_SHIFT_S = 10.0
 MIN_FPS = 10.0
 MIN_PEAK = 0.15
@@ -157,18 +157,18 @@ def make_sync_cut(video_in: str, video_out: str, offset_s: float, cut_to_s: floa
         video_out
     ])
 
-def make_grid(videos: List[str], out_path: str, grid_size: int, take_audio_from: int = 0, mute: bool = False):
-    tile = grid_size // 2
+def make_grid(videos: List[str], out_path: str, grid_size: Tuple[int, int], take_audio_from: int = 0, mute: bool = False):
+    tile = grid_size[0] // 2, grid_size[1] // 2
     inputs = []; scale_parts = []; maps = []
     for i, p in enumerate(videos):
         inputs += ["-i", p]
-        scale_parts.append(f"[{i}:v]scale={tile}:{tile}:force_original_aspect_ratio=decrease,pad={tile}:{tile}:(ow-iw)/2:(oh-ih)/2:black[v{i}]")
+        scale_parts.append(f"[{i}:v]scale={tile[0]}:{tile[1]}:force_original_aspect_ratio=decrease,pad={tile[0]}:{tile[1]}:(ow-iw)/2:(oh-ih)/2:black[v{i}]")
         maps.append(f"[v{i}]")
-    xstack = f"{''.join(maps)}xstack=inputs=4:layout=0_0|{tile}_0|0_{tile}|{tile}_{tile}[vout]"
+    xstack = f"{''.join(maps)}xstack=inputs=4:layout=0_0|{tile[0]}_0|0_{tile[1]}|{tile[0]}_{tile[1]}[vout]"
     if mute:
         audio = "anullsrc=r=44100:cl=mono,atrim=0,setpts=PTS-STARTPTS[aout]"
     else:
-        audio = f"[0:a]anull[aout]"
+        audio = f"[{take_audio_from}:a]anull[aout]"
     fc = ";".join(scale_parts + [xstack, audio])
     run(["ffmpeg","-y"] + inputs + [
         "-filter_complex", fc,
@@ -214,13 +214,14 @@ def main(root_dir: str):
     name_col = detect_name_column(df)
     count = 0
     for idx, row in df.iterrows():
-        if count == 3:
+        if count == 1:
+            print(f"Completed {count} rows; terminating")
             quit()
         count += 1
         # Build absolute video paths
         files = []
         for cam in ["1","2","3","4"]:
-            fname = str(row.get(colmap[cam], "")).strip()
+            fname = str(row.get(colmap[cam], "")).strip() + ".MP4"
             if not fname or fname.lower() == "nan":
                 print(f"[Row {idx}] Missing filename for MMJ{cam}; skipping.")
                 files = []
@@ -279,17 +280,17 @@ def main(root_dir: str):
             common_dur = max(0.1, min(aligned_durs))
 
             # Prepare per-video trimmed/padded
-            tile = GRID_SIZE // 2
+            tile = GRID_SIZE[0] // 2, GRID_SIZE[1] // 2
             prepped = []
             for i, vid in enumerate(files):
                 outv = os.path.join(td, f"prep{i}.mp4")
-                make_sync_cut(vid, outv, offset_s=offsets[i], cut_to_s=common_dur, scale_w=tile, scale_h=tile)
+                make_sync_cut(vid, outv, offset_s=offsets[i], cut_to_s=common_dur, scale_w=tile[0], scale_h=tile[1])
                 prepped.append(outv)
 
             # Output dir: "<individual name>_<sheet name>"
             indiv_val = str(row.get(name_col, "unknown")) if name_col else "unknown"
             out_dir_name = f"{sanitize_for_path(indiv_val)}_{sanitize_for_path(sheet_name)}"
-            out_dir = os.path.join(root_dir, out_dir_name)
+            out_dir = os.path.join(root_dir, "mosaic", out_dir_name)
             os.makedirs(out_dir, exist_ok=True)
 
             out_path = os.path.join(out_dir, f"row{idx:03d}_synced_grid.mp4")

@@ -4,4 +4,5 @@
 ~*.xlsx
 
 # the videos take up a lot of space
+/mosaic
 /MMJ*/*.MP4
