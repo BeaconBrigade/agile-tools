@@ -4,11 +4,13 @@
 Robust 4-way video sync by audio correlation with sanity checks.
 
 Usage:
-  python sync_grid_robust.py /path/to/rootdir
+  python sync_grid_robust.py /path/to/rootdir [<max_rows>]
 
 Root dir must contain:
   - 2024AgileCupMetadata_ScribeNotes_CameraInfo.xlsx   (first sheet used)
   - "MMJ 1 GoPro", "MMJ 2 GoPro", "MMJ 3 GoPro", "MMJ 4 GoPro" subfolders
+
+<max_rows> is the maximum number of rows to merge. Default is no limit.
 
 The sheet should have columns like "MMJ2 Video Name" (flexible headers).
 The script:
@@ -120,6 +122,9 @@ def read_wav(path: str) -> Tuple[int, np.ndarray]:
 
 def normalized_xcorr_offset_and_peak(ref: np.ndarray, tgt: np.ndarray, sr: int, max_shift_s: float) -> Tuple[float, float]:
     """Return (lag_seconds, peak_norm) where positive lag means tgt starts later than ref."""
+    # take first part of audio signal to improve chance of finding good correlation
+    split_fraction = 1
+    ref = ref[:len(ref)//split_fraction]; tgt = tgt[:len(tgt)//split_fraction]
     ref_z = ref - np.mean(ref); ref_z = ref_z / (np.std(ref_z)+1e-8)
     tgt_z = tgt - np.mean(tgt); tgt_z = tgt_z / (np.std(tgt_z)+1e-8)
     corr = fftconvolve(tgt_z[::-1], ref_z, mode="full")
@@ -168,7 +173,7 @@ def make_grid(videos: List[str], out_path: str, grid_size: Tuple[int, int], take
     if mute:
         audio = "anullsrc=r=44100:cl=mono,atrim=0,setpts=PTS-STARTPTS[aout]"
     else:
-        audio = f"[{take_audio_from}:a]anull[aout]"
+        audio = f"[0:a][1:a][2:a][3:a]amix=4[aout]"
     fc = ";".join(scale_parts + [xstack, audio])
     run(["ffmpeg","-y"] + inputs + [
         "-filter_complex", fc,
@@ -202,7 +207,7 @@ def sanitize_for_path(s: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "_", s).strip("_")
 
 # ------------------ Main ------------------
-def main(root_dir: str):
+def main(root_dir: str, max_rows: int = -1):
     ensure_ffmpeg()
 
     # Load workbook (first sheet name for suffix)
@@ -214,7 +219,7 @@ def main(root_dir: str):
     name_col = detect_name_column(df)
     count = 0
     for idx, row in df.iterrows():
-        if count == 1:
+        if count == max_rows:
             print(f"Completed {count} rows; terminating")
             quit()
         count += 1
@@ -272,6 +277,8 @@ def main(root_dir: str):
             if any(p < MIN_PEAK for p in peaks[1:]):  # ignore ref peak
                 print(f"[Row {idx}] Weak audio match (peaks {peaks}); skipping.")
                 continue
+            else:
+                print(f"[Row {idx}] Strong audio match (peaks {peaks}).")
 
             # Compute aligned common duration
             durs = [get_duration_seconds(v) for v in files]
@@ -299,6 +306,14 @@ def main(root_dir: str):
 
 if __name__ == "__main__":
     if len(sys.argv) < 2:
-        print("Usage: python sync_grid_robust.py <rootdir>")
+        print("Usage: python sync_grid_robust.py <rootdir> [<max_rows>]")
         sys.exit(1)
-    main(sys.argv[1])
+    if len(sys.argv) > 2:
+        try:
+            max_rows = int(sys.argv[2])
+        except ValueError:
+            print("Invalid max_rows")
+            quit()
+    else:
+        max_rows = -1
+    main(sys.argv[1], max_rows)
