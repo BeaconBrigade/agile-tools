@@ -27,9 +27,9 @@ The script:
 Hardcoded parameters:
   SAMPLERATE = 22050
   GRID_SIZE = (1920, 1080)
-  MAX_SHIFT_S = 10.0
+  MAX_SHIFT_S = 50.0
   MIN_FPS = 30.0
-  MIN_PEAK = 0.15  # normalized peak corr threshold (heuristic)
+  MIN_PEAK = 0.75  # normalized peak corr threshold (heuristic)
   CAM_FRAME_OFFSETS = [0, -7.5, 0.833, -2] # mean sync error based on visual methods
 """
 
@@ -53,7 +53,7 @@ SAMPLERATE = 22050
 GRID_SIZE = (1920, 1080)
 MAX_SHIFT_S = 50.0
 MIN_FPS = 30.0
-MIN_PEAK = 0.15
+MIN_PEAK = 0.75
 
 DIR_MAP = {
     "1": "MMJ 1 GoPro",
@@ -201,7 +201,7 @@ def make_sync_cut(video_in: str, video_out: str, offset_s: float, cut_to_s: floa
         video_out
     ])
 
-def make_grid(videos: List[str], out_path: str, grid_size: Tuple[int, int], take_audio_from: int = 0, mute: bool = False):
+def make_grid(videos: List[str], out_path: str, grid_size: Tuple[int, int], take_audio_from: int = 1, mute: bool = False):
     tile = grid_size[0] // 2, grid_size[1] // 2
     inputs = []; scale_parts = []; maps = []
     for i, p in enumerate(videos):
@@ -212,7 +212,12 @@ def make_grid(videos: List[str], out_path: str, grid_size: Tuple[int, int], take
     if mute:
         audio = "anullsrc=r=44100:cl=mono,atrim=0,setpts=PTS-STARTPTS[aout]"
     else:
-        audio = f"[0:a][1:a][2:a][3:a]amix=4[aout]"
+        # combine all audio tracks
+        if take_audio_from == -1:
+            audio = f"[0:a][1:a][2:a][3:a]amix=4[aout]"
+        else:
+            # default cam is 1 since it's closest to the start
+            audio = f"[{take_audio_from}:a]anull[aout]"
     fc = ";".join(scale_parts + [xstack, audio])
     run(["ffmpeg","-y"] + inputs + [
         "-filter_complex", fc,
