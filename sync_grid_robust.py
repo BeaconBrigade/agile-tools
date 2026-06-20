@@ -30,12 +30,12 @@ Hardcoded parameters:
   MAX_SHIFT_S = 10.0
   MIN_FPS = 30.0
   MIN_PEAK = 0.15  # normalized peak corr threshold (heuristic)
+  CAM_FRAME_OFFSETS = [0, -7.5, 0.833, -2] # mean sync error based on visual methods
 """
 
 import os
 import re
 import sys
-import math
 import json
 import shutil
 import tempfile
@@ -45,13 +45,13 @@ from typing import List, Tuple
 import numpy as np
 import pandas as pd
 from scipy.io import wavfile
-from scipy.signal import fftconvolve
+from scipy.signal import fftconvolve, butter, filtfilt
 
 # ------------------ Config ------------------
 SPREADSHEET_NAME = "2024AgileCupMetadata_ScribeNotes_CameraInfo.xlsx"
 SAMPLERATE = 22050
 GRID_SIZE = (1920, 1080)
-MAX_SHIFT_S = 10.0
+MAX_SHIFT_S = 50.0
 MIN_FPS = 30.0
 MIN_PEAK = 0.15
 
@@ -61,6 +61,9 @@ DIR_MAP = {
     "3": "MMJ 3 GoPro",
     "4": "MMJ 4 GoPro",
 }
+
+# negative because correlation is backwards
+CAM_FRAME_OFFSETS = [0, -7.5, 0.833, -2]
 
 # ------------------ Helpers ------------------
 def run(cmd: List[str], check=True, capture_output=False, text=False):
@@ -120,11 +123,30 @@ def read_wav(path: str) -> Tuple[int, np.ndarray]:
         y = y.astype(np.float32) / (np.iinfo(np.int16).max + 1.0)
     return sr, y
 
+def preprocess_audio(ref: np.ndarray, sr: int, seconds_before: float) -> np.ndarray:
+    """
+    Cut audio to length seconds_before by removing off the front.
+    Apply bandpass filter, rectify and then lowpass.
+    """
+    # cut audio down
+    ref[:len(ref)-int(sr*seconds_before)] = 0
+    lowcut = 500
+    highcut = 3000
+    max_freq = 0.5 * sr
+    low = lowcut/max_freq
+    high = highcut/max_freq
+    # bandpass
+    b, a = butter(4, [low, high], btype='band')
+    after = filtfilt(b, a, ref)
+    # rectify
+    env = np.abs(after)
+    # low pass to get envelope
+    b2, a2 = butter(4, 10/max_freq, btype='low')
+    after = filtfilt(b2, a2, env)
+    return after
+
 def normalized_xcorr_offset_and_peak(ref: np.ndarray, tgt: np.ndarray, sr: int, max_shift_s: float) -> Tuple[float, float]:
-    """Return (lag_seconds, peak_norm) where positive lag means tgt starts later than ref."""
-    # take first part of audio signal to improve chance of finding good correlation
-    split_fraction = 1
-    ref = ref[:len(ref)//split_fraction]; tgt = tgt[:len(tgt)//split_fraction]
+    """Return (lag_seconds, peak_norm) where negative lag means tgt starts later than ref."""
     ref_z = ref - np.mean(ref); ref_z = ref_z / (np.std(ref_z)+1e-8)
     tgt_z = tgt - np.mean(tgt); tgt_z = tgt_z / (np.std(tgt_z)+1e-8)
     corr = fftconvolve(tgt_z[::-1], ref_z, mode="full")
@@ -138,6 +160,23 @@ def normalized_xcorr_offset_and_peak(ref: np.ndarray, tgt: np.ndarray, sr: int, 
     overlap = min(len(ref_z), len(tgt_z))
     peak_norm = float(corr_masked[best_idx]) / max(1.0, overlap)
     return best_lag / float(sr), peak_norm
+
+def plot_correlations(corr, lags, row, cam, window_size = 2000):
+    import matplotlib.pyplot as plt
+    plt.figure(figsize=(10, 5))
+    best_idx = np.argmax(corr)
+    markerline, stemlines, _ = plt.stem(lags[best_idx-window_size:best_idx+window_size], corr[best_idx-window_size:best_idx+window_size])
+
+    plt.setp(markerline, 'marker', 'o', 'color', 'b')
+    plt.setp(stemlines, 'color', 'b', 'linewidth', 1.5)
+    plt.axhline(0, color='black', linestyle='--', linewidth=1)  # Zero line
+
+    plt.title("Cross-Correlation Correlogram Row " + str(row) + " Cam: " + str(cam))
+    plt.xlabel("Lags")
+    plt.ylabel("Correlation Coefficient")
+    plt.grid(True, alpha=0.3)
+
+    plt.show()
 
 def make_sync_cut(video_in: str, video_out: str, offset_s: float, cut_to_s: float, scale_w: int, scale_h: int):
     vf_parts = []; af_parts = []
@@ -242,10 +281,12 @@ def main(root_dir: str, max_rows: int = -1):
 
         # Validate audio & fps
         problems = []
+        cam_fps = []
         for i, p in enumerate(files):
             if not has_audio_stream(p):
                 problems.append(f"cam{i+1} no-audio")
             fps = get_avg_fps(p)
+            cam_fps.append(fps)
             if fps < MIN_FPS:
                 problems.append(f"cam{i+1} low-fps {fps:.2f} (timelapse?)")
         if problems:
@@ -266,8 +307,13 @@ def main(root_dir: str, max_rows: int = -1):
                 if sri != sr0:
                     print(f"[Row {idx}] WAV SR mismatch; skipping.")
                     offsets = []; break
-                lag, peak = normalized_xcorr_offset_and_peak(y0, yi, sr0, MAX_SHIFT_S)
-                offsets.append(lag); peaks.append(peak)
+                y0_tap_end = int((row.get("MMJ1 3tap frame end")) * sr0/cam_fps[0])
+                yi_tap_end = int((row.get(f"MMJ{i+1} 3tap frame end")) * sri/cam_fps[i])
+                y0_process = preprocess_audio(y0[:y0_tap_end], sr0, seconds_before=3.0)
+                yi_process = preprocess_audio(yi[:yi_tap_end], sri, seconds_before=3.0)
+                lag, peak = normalized_xcorr_offset_and_peak(y0_process, yi_process, sr0, MAX_SHIFT_S)
+                # offset best lag by the systematic error
+                offsets.append(lag + CAM_FRAME_OFFSETS[i] / cam_fps[i]); peaks.append(peak)
             if not offsets:
                 continue
             # Check peak quality and offset reasonableness
