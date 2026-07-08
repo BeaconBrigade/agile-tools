@@ -4,7 +4,7 @@
 from sync_grid_robust import *
 
 
-def main(root_dir: str, max_rows: int = -1):
+def generate_templates(root_dir: str, max_rows: int = -1):
     ensure_ffmpeg()
 
     # Load workbook (first sheet name for suffix)
@@ -55,4 +55,4 @@ if __name__ == "__main__":
     if len(sys.argv) < 2:
         print("Usage: python validate.py <rootdir>")
         sys.exit(1)
-    main(sys.argv[1])
+    generate_templates(sys.argv[1])
