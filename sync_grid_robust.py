@@ -148,7 +148,9 @@ def envelope_audio(ref: np.ndarray, sr: int) -> np.ndarray:
 
 def cut_wav(ref: np.ndarray, sr: int, end_idx: int, seconds_before: float) -> np.ndarray:
     """Keep last seconds_before of track"""
-    return ref[end_idx-int(sr*seconds_before):end_idx]
+    cut = ref[:end_idx]
+    cut[end_idx-int(sr*seconds_before)] = 0
+    return cut
 
 def normalized_xcorr_offset_and_peak(ref: np.ndarray, tgt: np.ndarray, sr: int, max_shift_s: float) -> Tuple[float, float]:
     """Return (lag_seconds, peak_norm) where negative lag means tgt starts later than ref."""
