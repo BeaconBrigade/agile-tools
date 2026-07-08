@@ -2,10 +2,18 @@
 
 """
 Create template for match filter using manually entered data.
+
+Usage: python filter_templates.py <rootdir> [--plot] [--save]
+
+plot: Plots the four final camera templates. Purple is the final template, translucent
+      plots are each individual run's sample, and the red plot is the first run.
+save: Saves the generated templates as a pickle file in `<rootdir>/templates.pkl`
+
+Reads manually determined frame offsets stored in the Excel sheet (same as `sync_grid_robust.py`)
+to create templates of what tap tap tap sounds like.
 """
 
 from sync_grid_robust import *
-from scipy.signal import find_peaks
 
 def has_3tap_column(df: pd.DataFrame) -> bool:
     """Detects if this sheet has the 3tap end frame column"""
@@ -20,15 +28,15 @@ def has_3tap_column(df: pd.DataFrame) -> bool:
         print(f"Missing MMJ columns for: {missing}. Found: {colmap}")
     return not missing
 
-def get_templates(root_dir: str, allow_io: bool = True):
+def get_templates(root_dir: str, recompute: bool = False, plot: bool = False):
     """Fetch templates from file or recompute if not found"""
-    if not allow_io:
-        return generate_templates(root_dir)
+    if recompute:
+        return generate_templates(root_dir, plot)
     import pickle
     FILE_NAME = "templates.pkl"
     file_path = os.path.join(root_dir, FILE_NAME)
     if not os.path.exists(file_path):
-        templates = generate_templates(root_dir)
+        templates = generate_templates(root_dir, False)
         with open(file_path, 'wb') as f:
             pickle.dump(templates, f)
     else:
@@ -52,14 +60,15 @@ def time_scored_normalized_matched_filter(sig: np.ndarray, tmt: np.ndarray, sr: 
     scores = corr * scaling
     best_idx = int(np.argmax(scores))
     x_axis = np.arange(len(corr), dtype=np.float64) / sr #####
-    ax.plot(x_axis, scores / scaling) #######
-    ax.plot(x_axis, scaling * scores[best_idx] / scaling[best_idx], color='pink') # plot scaling coefs so the curve can be seen
+    if ax is not None:
+        ax.plot(x_axis, scores / scaling) #######
+        ax.plot(x_axis, scaling * scores[best_idx] / scaling[best_idx], color='pink') # plot scaling coefs so the curve can be seen
     peak_norm = float(scores[best_idx])
     # best_lag is to the front of the template, so add length of template
     end_lag = len(tmt)
     return (best_idx + end_lag) / float(sr), peak_norm
 
-def generate_templates(root_dir: str):
+def generate_templates(root_dir: str, plot: bool):
     """Compute templates using data in 'root_dir'"""
     ensure_ffmpeg()
 
@@ -119,8 +128,8 @@ def generate_templates(root_dir: str):
                         yi_tap_end = int(row.get(f"MMJ{c+1} 3tap frame end") * sri/cam_fps[c])
                     except ValueError:
                         continue
-                    yi_post = preprocess_audio(yi, sri, envelope=False)
-                    yi_cut = cut_wav(yi_post[:yi_tap_end], sri, seconds_before=2.5)
+                    yi_post = bandpass_audio(yi, sri)
+                    yi_cut = cut_wav(yi_post, sri, end_idx=yi_tap_end, seconds_before=2.5)
                     templates[c].append((sri, yi_cut))
 
     # align each template
@@ -148,7 +157,8 @@ def generate_templates(root_dir: str):
         templates[c] = [np.pad(env, (max_sizes[c] - len(env), 0)) for env in templates[c]]
 
     mean_templates = [np.mean(cam, axis=0) for cam in templates]
-    # plot_templates(templates, mean_templates)
+    if plot:
+        plot_templates(templates, mean_templates)
     return mean_templates
 
 def plot_templates(templates, mean_templates):
@@ -159,13 +169,15 @@ def plot_templates(templates, mean_templates):
             if i == 0:
                 ax[coord[0], coord[1]].plot(env, alpha=0.5, color="red")
             else:
-                ax[coord[0], coord[1]].plot(env, alpha=0.3)
+                ax[coord[0], coord[1]].plot(env, alpha=0.1)
         ax[coord[0], coord[1]].plot(mean_templates[cam_to_show], alpha=1.0, color="purple")
         ax[coord[0], coord[1]].set_title("Cam " + str(cam_to_show+1) + " Synced")
     plt.show()
 
 if __name__ == "__main__":
     if len(sys.argv) < 2:
-        print("Usage: python filter_templates.py <rootdir>")
+        print("Usage: python filter_templates.py <rootdir> [--plot] [--save]")
         sys.exit(1)
-    generate_templates(sys.argv[1])
+    plot = "--plot" in sys.argv[2:]
+    save = "--save" in sys.argv[2:]
+    get_templates(sys.argv[1], plot, not save)

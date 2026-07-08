@@ -18,18 +18,18 @@ The script:
   - validates each row's 4 videos:
       * file exists
       * has an audio track
-      * frame rate not timelapse (avg fps >= 10)
+      * frame rate not timelapse (avg fps >= 30)
       * audio correlation with ref (MMJ1) has a clear peak and reasonable offset
   - if any check fails → skip the row
   - trims/pads each video to align by the detected offsets
-  - writes a 2x2 grid mosaic to an output directory named "<individual name>_<sheet name>"
+  - writes a 2x2 grid mosaic to an output directory named "mosaic/<individual name>_<sheet name>"
 
 Hardcoded parameters:
   SAMPLERATE = 22050
   GRID_SIZE = (1920, 1080)
   MAX_SHIFT_S = 50.0
   MIN_FPS = 30.0
-  MIN_PEAK = 0.75  # normalized peak corr threshold (heuristic)
+  MIN_PEAK = 0.50  # normalized peak corr threshold (heuristic)
   CAM_FRAME_OFFSETS = [0, -7.5, 0.833, -2] # mean sync error based on visual methods
 """
 
@@ -54,7 +54,7 @@ SAMPLERATE = 22050
 GRID_SIZE = (1920, 1080)
 MAX_SHIFT_S = 50.0
 MIN_FPS = 30.0
-MIN_PEAK = 100.25
+MIN_PEAK = 0.50
 
 DIR_MAP = {
     "1": "MMJ 1 GoPro",
@@ -124,10 +124,8 @@ def read_wav(path: str) -> Tuple[int, np.ndarray]:
         y = y.astype(np.float32) / (np.iinfo(np.int16).max + 1.0)
     return sr, y
 
-def preprocess_audio(ref: np.ndarray, sr: int, envelope=True) -> np.ndarray:
-    """
-    Apply bandpass filter, rectify and then lowpass.
-    """
+def bandpass_audio(ref: np.ndarray, sr: int) -> np.ndarray:
+    """ Apply bandpass filter between 500 and 3000 Hz. """
     lowcut = 500
     highcut = 3000
     max_freq = 0.5 * sr
@@ -136,17 +134,21 @@ def preprocess_audio(ref: np.ndarray, sr: int, envelope=True) -> np.ndarray:
     # bandpass
     b, a = butter(4, [low, high], btype='band') # pyright: ignore
     after = filtfilt(b, a, ref)
-    if envelope:
-        # rectify
-        env = np.abs(after)
-        # low pass to get envelope
-        b2, a2 = butter(4, 10/max_freq, btype='low') # pyright: ignore
-        after = filtfilt(b2, a2, env)
     return after
 
-def cut_wav(ref: np.ndarray, sr: int, seconds_before: float) -> np.ndarray:
+def envelope_audio(ref: np.ndarray, sr: int) -> np.ndarray:
+    """ Rectify and then lowpass audio (10 Hz) to get envelope. """
+    env = np.abs(ref)
+    max_freq = 0.5 * sr
+    # low pass to get envelope
+    b, a = butter(4, 10/max_freq, btype='low') # pyright: ignore
+    after = filtfilt(b, a, env)
+    return after
+
+
+def cut_wav(ref: np.ndarray, sr: int, end_idx: int, seconds_before: float) -> np.ndarray:
     """Keep last seconds_before of track"""
-    return ref[len(ref)-int(sr*seconds_before):]
+    return ref[end_idx-int(sr*seconds_before):end_idx]
 
 def normalized_xcorr_offset_and_peak(ref: np.ndarray, tgt: np.ndarray, sr: int, max_shift_s: float) -> Tuple[float, float]:
     """Return (lag_seconds, peak_norm) where negative lag means tgt starts later than ref."""
@@ -253,16 +255,10 @@ def sanitize_for_path(s: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "_", s).strip("_")
 
 # ------------------ Main ------------------
-def main(root_dir: str, max_rows: int = -1):
+def main(root_dir: str, max_rows: int = -1, plot: bool = False):
     ensure_ffmpeg()
     from filter_templates import get_templates, time_scored_normalized_matched_filter
     templates = get_templates(root_dir)
-    # for i, cam in enumerate(templates):
-    #     plt.plot(cam, label="tmt" + str(i+1))
-    # plt.title("Templates")
-    # plt.legend()
-    # plt.show()
-    # quit()
 
     # Load workbook (first sheet name for suffix)
     xls = pd.ExcelFile(os.path.join(root_dir, SPREADSHEET_NAME), engine="openpyxl")
@@ -273,10 +269,12 @@ def main(root_dir: str, max_rows: int = -1):
     name_col = detect_name_column(df)
     count = 0
     for idx, row in df.iterrows():
-        #####
-        fig, ((ax0, ax1), (ax2, ax3)) = plt.subplots(2, 2)
-        plt.suptitle("Row " + str(idx) + ": " + row['Handler'])
-        ax = [ax0, ax1, ax2, ax3]
+        if plot:
+            fig, ((ax0, ax1), (ax2, ax3)) = plt.subplots(2, 2)
+            plt.suptitle("Row " + str(idx) + ": " + row['Handler'])
+            ax = [ax0, ax1, ax2, ax3]
+        else:
+            ax = [None] * 4
 
         if count == max_rows:
             print(f"Completed {count} rows; terminating")
@@ -321,22 +319,24 @@ def main(root_dir: str, max_rows: int = -1):
                 extract_audio_mono_wav(vid, w, sr=SAMPLERATE)
                 wavs.append(w)
             sr0, y0 = read_wav(wavs[0])
-            y0_no_envelope = preprocess_audio(y0, sr0, envelope=False)
-            y0_process = preprocess_audio(y0, sr0)
+            y0_no_envelope = bandpass_audio(y0, sr0)
+            y0_process = envelope_audio(y0_no_envelope, sr0)
             # find when tap tap tap is said using the template
             tap_lag_s, tap_peak = time_scored_normalized_matched_filter(y0_no_envelope, templates[0], sr0, ax[0])
-            print("tap_peak0", tap_peak, "seconds", tap_lag_s)
+            print(f"[Row {idx}][TAPDEBUG] tap_peak0", tap_peak, "seconds", tap_lag_s)
             y0_tap_end = int((tap_lag_s + 0.25) * sr0)
-            ax[0].axvline((y0_tap_end - len(templates[0])) / sr0, color='orange', alpha=0.5)
-            ax[0].set_title("Cam 1")
+            if ax[0] is not None:
+                ax[0].axvline((y0_tap_end - len(templates[0])) / sr0, color='orange', alpha=0.5)
+                ax[0].set_title("Cam 1")
             try:
                 y0_tap_end_old = int((row.get("MMJ1 3tap frame end")) * sr0/cam_fps[0])
-                print(f"tap end0 compute ratio: {y0_tap_end/y0_tap_end_old:.3f}")
-                print(f"\tcompute:", y0_tap_end, "\n\told:\t", y0_tap_end_old)
-                ax[0].axvline((y0_tap_end_old - len(templates[0]))/sr0, color='green', alpha=0.5)
+                print(f"[Row {idx}][TAPDEBUG] tap end0 compute ratio: {y0_tap_end/y0_tap_end_old:.3f}")
+                print(f"[Row {idx}][TAPDEBUG] \tcompute:", y0_tap_end, "\n\told:\t", y0_tap_end_old)
+                if ax[0] is not None:
+                    ax[0].axvline((y0_tap_end_old - len(templates[0]))/sr0, color='green', alpha=0.5)
             except ValueError:
                 pass
-            y0_process = cut_wav(y0_process[:y0_tap_end], sr0, seconds_before=3.0)
+            y0_process = cut_wav(y0_process, sr0, end_idx=y0_tap_end, seconds_before=3.0)
             p = os.path.join(td, "chicken1.wav")
             with open(p, 'wb') as f:
                 wavfile.write(f, sr0, y0[:y0_tap_end])
@@ -346,29 +346,32 @@ def main(root_dir: str, max_rows: int = -1):
                 if sri != sr0:
                     print(f"[Row {idx}] WAV SR mismatch; skipping.")
                     offsets = []; break
-                yi_process = preprocess_audio(yi, sri)
-                yi_no_envelope = preprocess_audio(yi, sri, envelope=False)
+                yi_no_envelope = bandpass_audio(yi, sri)
+                yi_process = envelope_audio(yi_no_envelope, sri)
                 # find when tap tap tap is said using the template
                 tap_lag_s, tap_peak = time_scored_normalized_matched_filter(yi_no_envelope, templates[i], sri, ax[i])
-                print(f"tap_peak{i}", tap_peak, "seconds", tap_lag_s)
+                print(f"[Row {idx}][TAPDEBUG] tap_peak{i}", tap_peak, "seconds", tap_lag_s)
                 yi_tap_end = int((tap_lag_s + 0.25) * sri)
-                ax[i].axvline((yi_tap_end - len(templates[i])) / sri, color='orange', alpha=0.5)
-                ax[i].set_title("Cam " + str(i+1))
+                if ax[i] is not None:
+                    ax[i].axvline((yi_tap_end - len(templates[i])) / sri, color='orange', alpha=0.5)
+                    ax[i].set_title("Cam " + str(i+1))
                 try:
                     yi_tap_end_old = int((row.get(f"MMJ{i+1} 3tap frame end")) * sri/cam_fps[i])
-                    print(f"tap end{i} compute ratio: {yi_tap_end/yi_tap_end_old:.3f}")
-                    print(f"\tcompute:", yi_tap_end, "\n\told:\t", yi_tap_end_old)
-                    ax[i].axvline((yi_tap_end_old - len(templates[i]))/sri, color='green', alpha=0.5)
+                    print(f"[Row {idx}][TAPDEBUG] tap end{i} compute ratio: {yi_tap_end/yi_tap_end_old:.3f}")
+                    print(f"[Row {idx}][TAPDEBUG] \tcompute:", yi_tap_end, "\n\told:\t", yi_tap_end_old)
+                    if ax[i] is not None:
+                        ax[i].axvline((yi_tap_end_old - len(templates[i]))/sri, color='green', alpha=0.5)
                 except ValueError:
                     pass
-                yi_process = cut_wav(yi_process[:yi_tap_end], sri, seconds_before=3.0)
+                yi_process = cut_wav(yi_process, sri, end_idx=yi_tap_end, seconds_before=3.0)
                 p = os.path.join(td, f"chicken{i+1}.wav")
                 with open(p, 'wb') as f:
                     wavfile.write(f, sri, yi[:yi_tap_end])
                 lag, peak = normalized_xcorr_offset_and_peak(y0_process, yi_process, sr0, MAX_SHIFT_S)
                 # offset best lag by the systematic error
                 offsets.append(lag + CAM_FRAME_OFFSETS[i] / cam_fps[i]); peaks.append(peak)
-            plt.show() ##########
+            if plot:
+                plt.show()
             if not offsets:
                 continue
             # Check peak quality and offset reasonableness
@@ -407,7 +410,7 @@ def main(root_dir: str, max_rows: int = -1):
 
 if __name__ == "__main__":
     if len(sys.argv) < 2:
-        print("Usage: python sync_grid_robust.py <rootdir> [<max_rows>]")
+        print("Usage: python sync_grid_robust.py <rootdir> [<max_rows>] [--plot-tap-selection]")
         sys.exit(1)
     if len(sys.argv) > 2:
         try:
@@ -417,4 +420,5 @@ if __name__ == "__main__":
             quit()
     else:
         max_rows = -1
-    main(sys.argv[1], max_rows)
+    plot = "--plot-tap-selection" in sys.argv[2:]
+    main(sys.argv[1], max_rows, plot)
