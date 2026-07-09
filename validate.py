@@ -20,33 +20,10 @@ def generate_templates(root_dir: str, max_rows: int = -1):
                 print(f"Completed {count} rows; terminating")
                 quit()
             count += 1
-            # Build absolute video paths
-            files = []
-            for cam in ["1","2","3","4"]:
-                fname = str(row.get(colmap[cam], "")).strip() + ".MP4"
-                if not fname or fname.lower() == "nan":
-                    print(f"[Row {idx}] Missing filename for MMJ{cam}; skipping.")
-                    files = []
-                    break
-                files.append(os.path.join(root_dir, DIR_MAP[cam], fname))
-            if not files:
-                continue
+            res = get_files_and_verify(root_dir, colmap, row, idx)
 
-            # Quick file existence check
-            if any(not os.path.exists(p) for p in files):
-                print(f"[Row {idx}] One or more files missing; skipping.")
-                continue
-
-            # Validate audio & fps
-            problems = []
-            for i, p in enumerate(files):
-                if not has_audio_stream(p):
-                    problems.append(f"cam{i+1} no-audio")
-                fps = get_avg_fps(p)
-                if fps < 30.0:
-                    problems.append(f"cam{i+1} ({p}) low-fps {fps:.2f} (timelapse?)")
-            if problems:
-                print(f"[Row {idx}] fail: {problems}")
+            if res is None:
+                print(f"[Row {idx}] fail")
             else:
                 print(f"[Row {idx}] pass :)")
 

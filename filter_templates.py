@@ -84,36 +84,10 @@ def generate_templates(root_dir: str, plot: bool):
 
         colmap = detect_mmj_columns(df)
         for idx, row in df.iterrows():
-            # Build absolute video paths
-            files = []
-            for cam in ["1","2","3","4"]:
-                fname = str(row.get(colmap[cam], "")).strip() + ".MP4"
-                if not fname or fname.lower() == "nan":
-                    print(f"[Row {idx}] Missing filename for MMJ{cam}; skipping.")
-                    files = []
-                    break
-                files.append(os.path.join(root_dir, DIR_MAP[cam], fname))
-            if not files:
+            res = get_files_and_verify(root_dir, colmap, row, idx)
+            if res is None:
                 continue
-
-            # Quick file existence check
-            if any(not os.path.exists(p) for p in files):
-                print(f"[Row {idx}] One or more files missing; skipping.")
-                continue
-
-            # Validate audio & fps
-            problems = []
-            cam_fps = []
-            for c, p in enumerate(files):
-                if not has_audio_stream(p):
-                    problems.append(f"cam{c+1} no-audio")
-                fps = get_avg_fps(p)
-                cam_fps.append(fps)
-                if fps < 30.0:
-                    problems.append(f"cam{c+1} ({p}) low-fps {fps:.2f} (timelapse?)")
-            if problems:
-                print(f"[Row {idx}] Validation fail: {problems}; skipping.")
-                continue
+            files, cam_fps = res
 
             # Extract audio and compute offsets/peaks
             with tempfile.TemporaryDirectory() as td:

@@ -20,7 +20,6 @@ def copy_files_main(destination_root_dir: str, source_root_dir: str, sheet_name:
     df = pd.read_excel(xls, sheet_name=sheet_name)
 
     colmap = detect_mmj_columns(df)  # {"1": "...", ...}
-    name_col = detect_name_column(df)
     for idx, row in df.iterrows():
         # Build absolute video paths
         files = []
