@@ -4,13 +4,19 @@
 Robust 4-way video sync by audio correlation with sanity checks.
 
 Usage:
-  python sync_grid_robust.py /path/to/rootdir [<max_rows>]
+  python sync_grid_robust.py /path/to/rootdir [<max_rows>] [--plot-tap-selection] [--plot-templates]
 
 Root dir must contain:
   - 2024AgileCupMetadata_ScribeNotes_CameraInfo.xlsx   (first sheet used)
   - "MMJ 1 GoPro", "MMJ 2 GoPro", "MMJ 3 GoPro", "MMJ 4 GoPro" subfolders
 
-<max_rows> is the maximum number of rows to merge. Default is no limit.
+<max_rows>:         The maximum number of rows to merge. Default is no limit.
+plot-tap-selection: Displays the convolution produced when searching for the 3taps.
+                    green is the manually determined time, orange the algorithm's
+                    and pink is an visual guide for how the time penalty curve
+                    interacts.
+plot-templates:     Plot what the four loaded templates used for tap detection look
+                    like.
 
 The sheet should have columns like "MMJ2 Video Name" (flexible headers).
 The script:
@@ -257,10 +263,18 @@ def sanitize_for_path(s: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "_", s).strip("_")
 
 # ------------------ Main ------------------
-def main(root_dir: str, max_rows: int = -1, plot: bool = False):
+def main(root_dir: str, max_rows: int = -1, plot_taps: bool = False, plot_templates: bool = False):
     ensure_ffmpeg()
     from filter_templates import get_templates, time_scored_normalized_matched_filter
     templates = get_templates(root_dir)
+    if plot_templates:
+        fig, ((ax0, ax1), (ax2, ax3)) = plt.subplots(2, 2)
+        plt.suptitle("3 Tap Templates")
+        ax = [ax0, ax1, ax2, ax3]
+        for i, (tmt, ax) in enumerate(zip(templates, ax)):
+            ax.plot(tmt)
+            ax.set_title(f"Cam {i+1}")
+        plt.show()
 
     # Load workbook (first sheet name for suffix)
     xls = pd.ExcelFile(os.path.join(root_dir, SPREADSHEET_NAME), engine="openpyxl")
@@ -271,7 +285,7 @@ def main(root_dir: str, max_rows: int = -1, plot: bool = False):
     name_col = detect_name_column(df)
     count = 0
     for idx, row in df.iterrows():
-        if plot:
+        if plot_taps:
             fig, ((ax0, ax1), (ax2, ax3)) = plt.subplots(2, 2)
             plt.suptitle("Row " + str(idx) + ": " + row['Handler'])
             ax = [ax0, ax1, ax2, ax3]
@@ -372,7 +386,7 @@ def main(root_dir: str, max_rows: int = -1, plot: bool = False):
                 lag, peak = normalized_xcorr_offset_and_peak(y0_process, yi_process, sr0, MAX_SHIFT_S)
                 # offset best lag by the systematic error
                 offsets.append(lag + CAM_FRAME_OFFSETS[i] / cam_fps[i]); peaks.append(peak)
-            if plot:
+            if plot_taps:
                 plt.show()
             if not offsets:
                 continue
@@ -412,7 +426,7 @@ def main(root_dir: str, max_rows: int = -1, plot: bool = False):
 
 if __name__ == "__main__":
     if len(sys.argv) < 2:
-        print("Usage: python sync_grid_robust.py <rootdir> [<max_rows>] [--plot-tap-selection]")
+        print("Usage: python sync_grid_robust.py <rootdir> [<max_rows>] [--plot-tap-selection] [--plot-templates]")
         sys.exit(1)
     if len(sys.argv) > 2:
         try:
@@ -422,5 +436,6 @@ if __name__ == "__main__":
             quit()
     else:
         max_rows = -1
-    plot = "--plot-tap-selection" in sys.argv[2:]
-    main(sys.argv[1], max_rows, plot)
+    plot_taps = "--plot-tap-selection" in sys.argv[2:]
+    plot_templates = "--plot-templates" in sys.argv[2:]
+    main(sys.argv[1], max_rows, plot_taps, plot_templates)
