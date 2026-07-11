@@ -11,6 +11,9 @@ save: Saves the generated templates as a pickle file in `<rootdir>/templates.pkl
 
 Reads manually determined frame offsets stored in the Excel sheet (same as `sync_grid_robust.py`)
 to create templates of what tap tap tap sounds like.
+
+Manually determined data is a video frame just after "tap tap tap" can be heard. It should
+be stored in columns following "MMJi 3tap frame end" for i=1..4.
 """
 
 from sync_grid_robust import *
@@ -105,6 +108,9 @@ def generate_templates(root_dir: str, plot: bool):
                     yi_post = bandpass_audio(yi, sri)
                     yi_cut = cut_wav(yi_post, sri, end_idx=yi_tap_end, seconds_before=2.5)
                     templates[c].append((sri, yi_cut))
+    if any(len(tmt) == 0 for tmt in templates):
+        print("Missing data to create templates for some camera. Ensure templates.pkl is present or 'MMJi 3tap frame end' data is available. Cancelling")
+        sys.exit(1)
 
     # align each template
     for c in range(4):

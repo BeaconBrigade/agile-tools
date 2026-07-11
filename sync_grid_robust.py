@@ -21,6 +21,9 @@ Option summary:
                         like.
 
 The sheet should have columns like "MMJ2 Video Name" (flexible headers).
+For tap detection the script needs either "templates.pkl" inside <rootdir>, or
+the templates can be auto generated using frame offsets in the excel sheet. See
+"filter_templates.py" for specific information.
 The script:
   - auto-detects the 4 MMJ file-name columns
   - validates each row's 4 videos:
@@ -361,7 +364,7 @@ def main(root_dir: str, max_rows: int = -1, plot_taps: bool = False, plot_templa
                 print(f"[Row {idx}][TAPDEBUG] \told:\t", y0_tap_end_old)
                 if ax[0] is not None:
                     ax[0].axvline((y0_tap_end_old - len(templates[0]))/sr0, color='green', alpha=0.5)
-            except ValueError:
+            except:
                 pass
             y0_process = cut_wav(y0_process, sr0, end_idx=y0_tap_end, seconds_before=3.0)
             p = os.path.join(td, "chicken1.wav")
@@ -389,7 +392,7 @@ def main(root_dir: str, max_rows: int = -1, plot_taps: bool = False, plot_templa
                     print(f"[Row {idx}][TAPDEBUG] \told:\t", yi_tap_end_old)
                     if ax[i] is not None:
                         ax[i].axvline((yi_tap_end_old - len(templates[i]))/sri, color='green', alpha=0.5)
-                except ValueError:
+                except:
                     pass
                 yi_process = cut_wav(yi_process, sri, end_idx=yi_tap_end, seconds_before=3.0)
                 p = os.path.join(td, f"chicken{i+1}.wav")
@@ -447,8 +450,7 @@ if __name__ == "__main__":
         try:
             max_rows = int(sys.argv[2])
         except ValueError:
-            print("Invalid max_rows")
-            quit()
+            max_rows = -1
     else:
         max_rows = -1
     no_create_mosaic = "--no-create-mosaic" in sys.argv[2:]
