@@ -45,7 +45,7 @@ Hardcoded parameters:
   MAX_SHIFT_S = 50.0
   MIN_FPS = 30.0
   MIN_PEAK = 0.50  # normalized peak corr threshold (heuristic)
-  CAM_FRAME_OFFSETS = [0, -7.5, 0.833, -2] # mean sync error based on visual methods
+  CAM_FRAME_OFFSETS taken from the excel sheet # mean sync error based on visual methods from two different perspectives
 """
 
 import os
@@ -79,7 +79,12 @@ DIR_MAP = {
 }
 
 # negative because correlation is backwards
-CAM_FRAME_OFFSETS = [0, -7.5, 0.833, -2]
+# calculated offsets from the perspective of cam 1 and cam 3.
+_CAM_FRAME_OFFSETS_1 = np.array([0, -7.5, 0.833, -2])
+_CAM_FRAME_OFFSETS_3 = np.array([0, -6.667, 0, -2.333])
+# average of the two known cameras to create the side ones
+_CAM_FRAME_OFFSETS_24 = (_CAM_FRAME_OFFSETS_1+_CAM_FRAME_OFFSETS_3)/2
+CAM_FRAME_OFFSETS = [_CAM_FRAME_OFFSETS_1, _CAM_FRAME_OFFSETS_24, _CAM_FRAME_OFFSETS_3, _CAM_FRAME_OFFSETS_24]
 
 # ------------------ Helpers ------------------
 def run(cmd: List[str], check=True, capture_output=False, text=False):
@@ -222,12 +227,12 @@ def make_sync_cut(video_in: str, video_out: str, offset_s: float, cut_to_s: floa
         video_out
     ])
 
-def make_grid(videos: List[str | None], out_path: str, grid_size: Tuple[int, int], take_audio_from: int = 1, mute: bool = False):
+def make_grid(videos: List[str | None], out_path: str, grid_size: Tuple[int, int], cut_to_s: float, take_audio_from: int = 1, mute: bool = False):
     tile = grid_size[0] // 2, grid_size[1] // 2
     inputs = []; scale_parts = []; maps = []
     for i, p in enumerate(videos):
         if p is None:
-            inputs += ["-f", "lavfi", "-i", f"color=c=black:s={tile[0]}x{tile[1]}:r=60"]
+            inputs += ["-f", "lavfi", "-i", f"color=c=black:s={tile[0]}x{tile[1]}:d={cut_to_s}"]
         else:
             inputs += ["-i", p]
         scale_parts.append(f"[{i}:v]scale={tile[0]}:{tile[1]}:force_original_aspect_ratio=decrease,pad={tile[0]}:{tile[1]}:(ow-iw)/2:(oh-ih)/2:black[v{i}]")
@@ -238,7 +243,8 @@ def make_grid(videos: List[str | None], out_path: str, grid_size: Tuple[int, int
     else:
         # combine all audio tracks
         if take_audio_from == -1:
-            audio = f"[0:a][1:a][2:a][3:a]amix=4[aout]"
+            included = [f"[{i}:a]" for i, p in enumerate(videos) if p is not None]
+            audio = f"{''.join(included)}amix={len(included)}[aout]"
         else:
             # default cam is 1 since it's closest to the start
             audio = f"[{take_audio_from}:a]anull[aout]"
@@ -411,7 +417,7 @@ def main(root_dir: str, max_rows: int = -1, plot_taps: bool = False, plot_templa
                 yi_process = cut_wav(yi_process, sri, end_idx=yi_tap_end, seconds_before=3.0)
                 lag, peak = normalized_xcorr_offset_and_peak(y0_process, yi_process, sr0, MAX_SHIFT_S)
                 # offset best lag by the systematic error
-                offsets.append(lag + CAM_FRAME_OFFSETS[i] / cam_fps[i]); peaks.append(peak)
+                offsets.append(lag + CAM_FRAME_OFFSETS[ref_idx][i] / cam_fps[i]); peaks.append(peak)
             if plot_taps:
                 plt.show()
             if not offsets:
@@ -430,7 +436,7 @@ def main(root_dir: str, max_rows: int = -1, plot_taps: bool = False, plot_templa
                 continue
 
             # Compute aligned common duration
-            durs = [0 if v is None else get_duration_seconds(v) for v in files]
+            durs = [float('inf') if v is None else get_duration_seconds(v) for v in files]
             starts = [max(0.0, -o) for o in offsets]
             aligned_durs = [dur - starts[i] for i, dur in enumerate(durs)]
             common_dur = max(0.1, min(aligned_durs))
@@ -453,7 +459,7 @@ def main(root_dir: str, max_rows: int = -1, plot_taps: bool = False, plot_templa
             os.makedirs(out_dir, exist_ok=True)
 
             out_path = os.path.join(out_dir, f"row{idx:03d}_synced_grid.mp4")
-            make_grid(prepped, out_path, grid_size=GRID_SIZE, take_audio_from=0, mute=False)
+            make_grid(prepped, out_path, grid_size=GRID_SIZE, cut_to_s=common_dur, take_audio_from=ref_idx, mute=False)
             print(f"[Row {idx}] OK → {out_path}")
 
 if __name__ == "__main__":
