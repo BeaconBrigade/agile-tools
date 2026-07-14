@@ -87,10 +87,9 @@ def generate_templates(root_dir: str, plot: bool):
 
         colmap = detect_mmj_columns(df)
         for idx, row in df.iterrows():
-            res = get_files_and_verify(root_dir, colmap, row, idx)
-            if res is None:
+            files, cam_fps = get_files_and_verify(root_dir, colmap, row, idx)
+            if None in files or None in cam_fps:
                 continue
-            files, cam_fps = res
 
             # Extract audio and compute offsets/peaks
             with tempfile.TemporaryDirectory() as td:

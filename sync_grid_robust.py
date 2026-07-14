@@ -4,7 +4,7 @@
 Robust 4-way video sync by audio correlation with sanity checks.
 
 Usage:
-  python sync_grid_robust.py <rootdir> [<max_rows>] [--no-create-mosaic] [--plot-tap-selection] [--plot-templates] [--4k-export]
+  python sync_grid_robust.py <rootdir> [<max_rows>] [--no-create-mosaic] [--plot-tap-selection] [--plot-templates] [--4k-export] [--allow-missing-files]
 
 Option summary:
 - <rootdir>:            Required; Must contain:
@@ -21,6 +21,8 @@ Option summary:
                         like.
 - 4k-export:            Produces a mosaic with 4k resolution so each individual video
                         is in its full 1080p source resolution.
+- allow-missing-files:  Rather than skipping runs with missing videos/validation errors
+                        program continues excluding only the videos which had errors.
 
 The sheet should have columns like "MMJ2 Video Name" (flexible headers).
 For tap detection the script needs either "templates.pkl" inside <rootdir>, or
@@ -220,11 +222,14 @@ def make_sync_cut(video_in: str, video_out: str, offset_s: float, cut_to_s: floa
         video_out
     ])
 
-def make_grid(videos: List[str], out_path: str, grid_size: Tuple[int, int], take_audio_from: int = 1, mute: bool = False):
+def make_grid(videos: List[str | None], out_path: str, grid_size: Tuple[int, int], take_audio_from: int = 1, mute: bool = False):
     tile = grid_size[0] // 2, grid_size[1] // 2
     inputs = []; scale_parts = []; maps = []
     for i, p in enumerate(videos):
-        inputs += ["-i", p]
+        if p is None:
+            inputs += ["-f", "lavfi", "-i", f"color=c=black:s={tile[0]}x{tile[1]}:r=60"]
+        else:
+            inputs += ["-i", p]
         scale_parts.append(f"[{i}:v]scale={tile[0]}:{tile[1]}:force_original_aspect_ratio=decrease,pad={tile[0]}:{tile[1]}:(ow-iw)/2:(oh-ih)/2:black[v{i}]")
         maps.append(f"[v{i}]")
     xstack = f"{''.join(maps)}xstack=inputs=4:layout=0_0|{tile[0]}_0|0_{tile[1]}|{tile[0]}_{tile[1]}[vout]"
@@ -269,41 +274,40 @@ def detect_name_column(df: pd.DataFrame):
 def sanitize_for_path(s: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "_", s).strip("_")
 
-def get_files_and_verify(root_dir: str, colmap, row, idx) -> tuple[list[str],list[float]] | None:
-    """ Checks for any problems with a run. Returns None on error or list of file names. """
+def get_files_and_verify(root_dir: str, colmap, row, idx) -> tuple[list[str | None],list[float | None]]:
+    """ Checks for any problems with a run. Returns list of file names with None in place of files with some error. """
     files = []
-    for cam in ["1","2","3","4"]:
-        fname = str(row.get(colmap[cam], "")).strip() + ".MP4"
-        if not fname or fname.lower() == "nan":
-            print(f"[Row {idx}] Missing filename for MMJ{cam}; skipping.")
-            files = []
-            break
-        files.append(os.path.join(root_dir, DIR_MAP[cam], fname))
-    if not files:
-        return None
-
-    # Quick file existence check
-    if any(not os.path.exists(p) for p in files):
-        print(f"[Row {idx}] One or more files missing; skipping.")
-        return None
-
-    # Validate audio & fps
     problems = []
     cam_fps = []
-    for i, p in enumerate(files):
+    for i, cam in enumerate(["1","2","3","4"]):
+        # Retrieve file name
+        fname = str(row.get(colmap[cam], "")).strip() + ".MP4"
+        if not fname or fname.lower() == "nan":
+            problems.append(f"missing filename for MMJ{cam}")
+            files.append(None)
+            continue
+        else:
+            p = os.path.join(root_dir, DIR_MAP[cam], fname)
+            files.append(p)
+        # Quick file existence check
+        if not os.path.exists(p):
+            problems.append(f"cam{i+1} file not found")
+            files[i] = None
+            continue
         if not has_audio_stream(p):
             problems.append(f"cam{i+1} no-audio")
+            files[i] = None
         fps = get_avg_fps(p)
         cam_fps.append(fps)
         if fps < 30.0:
-            problems.append(f"cam{i+1} ({p}) low-fps {fps:.2f} (timelapse?)")
+            problems.append(f"cam{i+1} ({p}) low-fps {fps:.2f} (timelapse)")
+            files[i] = None
     if problems:
-        print(f"[Row {idx}] fail: {problems}")
-        return None
+        print(f"[Row {idx}] errors: {problems}")
     return files, cam_fps
 
 # ------------------ Main ------------------
-def main(root_dir: str, max_rows: int = -1, plot_taps: bool = False, plot_templates: bool = False, no_create_mosaic: bool = False):
+def main(root_dir: str, max_rows: int = -1, plot_taps: bool = False, plot_templates: bool = False, no_create_mosaic: bool = False, allow_missing: bool = False):
     ensure_ffmpeg()
     from filter_templates import get_templates, time_scored_normalized_matched_filter
     templates = get_templates(root_dir)
@@ -337,43 +341,51 @@ def main(root_dir: str, max_rows: int = -1, plot_taps: bool = False, plot_templa
             quit()
         count += 1
 
-        res = get_files_and_verify(root_dir, colmap, row, idx)
-        if res is None:
+        files, cam_fps = get_files_and_verify(root_dir, colmap, row, idx)
+        if not allow_missing and (None in files or None in cam_fps):
+            print(f"[Row {idx}] skipping due to previous errors.")
             continue
-        files, cam_fps = res
+        if len([f for f in files if f is not None]) == 0:
+            print(f"[Row {idx}] skipping since no valid file.")
+            continue
 
         # Extract audio and compute offsets/peaks
         with tempfile.TemporaryDirectory() as td:
             wavs = []
             for i, vid in enumerate(files):
+                if vid is None:
+                    wavs.append(None)
+                    continue
                 w = os.path.join(td, f"a{i}.wav")
                 extract_audio_mono_wav(vid, w, sr=SAMPLERATE)
                 wavs.append(w)
-            sr0, y0 = read_wav(wavs[0])
+            ref_idx = next(i for i, val in enumerate(wavs) if val is not None)
+            sr0, y0 = read_wav(wavs[ref_idx])
             y0_no_envelope = bandpass_audio(y0, sr0)
             y0_process = envelope_audio(y0_no_envelope, sr0)
             # find when tap tap tap is said using the template
-            tap_lag_s, tap_peak = time_scored_normalized_matched_filter(y0_no_envelope, templates[0], sr0, ax[0])
-            print(f"[Row {idx}][TAPDEBUG] tap_peak0", tap_peak, "seconds", tap_lag_s)
+            tap_lag_s, tap_peak = time_scored_normalized_matched_filter(y0_no_envelope, templates[ref_idx], sr0, ax[ref_idx])
+            print(f"[Row {idx}][TAPDEBUG] tap_peak{ref_idx+1}", tap_peak, "seconds", tap_lag_s)
             y0_tap_end = int((tap_lag_s + 0.25) * sr0)
-            if ax[0] is not None:
-                ax[0].axvline((y0_tap_end - len(templates[0])) / sr0, color='orange', alpha=0.5)
-                ax[0].set_title("Cam 1")
+            if ax[ref_idx] is not None:
+                ax[ref_idx].axvline((y0_tap_end - len(templates[ref_idx])) / sr0, color='orange', alpha=0.5)
+                ax[ref_idx].set_title(f"Cam {ref_idx+1}")
             try:
-                y0_tap_end_old = int((row.get("MMJ1 3tap frame end")) * sr0/cam_fps[0])
-                print(f"[Row {idx}][TAPDEBUG] tap end0 compute ratio: {y0_tap_end/y0_tap_end_old:.3f}")
+                y0_tap_end_old = int((row.get(f"MMJ{ref_idx+1} 3tap frame end")) * sr0/cam_fps[ref_idx])
+                print(f"[Row {idx}][TAPDEBUG] tap end{ref_idx+1} compute ratio: {y0_tap_end/y0_tap_end_old:.3f}")
                 print(f"[Row {idx}][TAPDEBUG] \tcompute:", y0_tap_end)
                 print(f"[Row {idx}][TAPDEBUG] \told:\t", y0_tap_end_old)
-                if ax[0] is not None:
-                    ax[0].axvline((y0_tap_end_old - len(templates[0]))/sr0, color='green', alpha=0.5)
+                if ax[ref_idx] is not None:
+                    ax[ref_idx].axvline((y0_tap_end_old - len(templates[ref_idx]))/sr0, color='green', alpha=0.5)
             except:
                 pass
             y0_process = cut_wav(y0_process, sr0, end_idx=y0_tap_end, seconds_before=3.0)
-            p = os.path.join(td, "chicken1.wav")
-            with open(p, 'wb') as f:
-                wavfile.write(f, sr0, y0[:y0_tap_end])
-            offsets = [0.0]; peaks = [1.0]
-            for i in range(1, 4):
+            offsets = [0.0] * (ref_idx+1); peaks = [1.0] * (ref_idx+1)
+            for i in range(ref_idx+1, 4):
+                if wavs[i] is None:
+                    offsets.append(0.0)
+                    peaks.append(1.0)
+                    continue
                 sri, yi = read_wav(wavs[i])
                 if sri != sr0:
                     print(f"[Row {idx}] WAV SR mismatch; skipping.")
@@ -382,14 +394,14 @@ def main(root_dir: str, max_rows: int = -1, plot_taps: bool = False, plot_templa
                 yi_process = envelope_audio(yi_no_envelope, sri)
                 # find when tap tap tap is said using the template
                 tap_lag_s, tap_peak = time_scored_normalized_matched_filter(yi_no_envelope, templates[i], sri, ax[i])
-                print(f"[Row {idx}][TAPDEBUG] tap_peak{i}", tap_peak, "seconds", tap_lag_s)
+                print(f"[Row {idx}][TAPDEBUG] tap_peak{i+1}", tap_peak, "seconds", tap_lag_s)
                 yi_tap_end = int((tap_lag_s + 0.25) * sri)
                 if ax[i] is not None:
                     ax[i].axvline((yi_tap_end - len(templates[i])) / sri, color='orange', alpha=0.5)
                     ax[i].set_title("Cam " + str(i+1))
                 try:
                     yi_tap_end_old = int((row.get(f"MMJ{i+1} 3tap frame end")) * sri/cam_fps[i])
-                    print(f"[Row {idx}][TAPDEBUG] tap end{i} compute ratio: {yi_tap_end/yi_tap_end_old:.3f}")
+                    print(f"[Row {idx}][TAPDEBUG] tap end{i+1} compute ratio: {yi_tap_end/yi_tap_end_old:.3f}")
                     print(f"[Row {idx}][TAPDEBUG] \tcompute:", yi_tap_end)
                     print(f"[Row {idx}][TAPDEBUG] \told:\t", yi_tap_end_old)
                     if ax[i] is not None:
@@ -397,9 +409,6 @@ def main(root_dir: str, max_rows: int = -1, plot_taps: bool = False, plot_templa
                 except:
                     pass
                 yi_process = cut_wav(yi_process, sri, end_idx=yi_tap_end, seconds_before=3.0)
-                p = os.path.join(td, f"chicken{i+1}.wav")
-                with open(p, 'wb') as f:
-                    wavfile.write(f, sri, yi[:yi_tap_end])
                 lag, peak = normalized_xcorr_offset_and_peak(y0_process, yi_process, sr0, MAX_SHIFT_S)
                 # offset best lag by the systematic error
                 offsets.append(lag + CAM_FRAME_OFFSETS[i] / cam_fps[i]); peaks.append(peak)
@@ -411,7 +420,7 @@ def main(root_dir: str, max_rows: int = -1, plot_taps: bool = False, plot_templa
             if any(abs(o) > MAX_SHIFT_S for o in offsets):
                 print(f"[Row {idx}] Offset exceeds {MAX_SHIFT_S}s: {offsets}; skipping.")
                 continue
-            if any(p < MIN_PEAK for p in peaks[1:]):  # ignore ref peak
+            if any(p < MIN_PEAK for p in peaks[ref_idx+1:]):  # ignore ref peak
                 print(f"[Row {idx}] Weak audio match (peaks {peaks}); skipping.")
                 continue
             else:
@@ -421,7 +430,7 @@ def main(root_dir: str, max_rows: int = -1, plot_taps: bool = False, plot_templa
                 continue
 
             # Compute aligned common duration
-            durs = [get_duration_seconds(v) for v in files]
+            durs = [0 if v is None else get_duration_seconds(v) for v in files]
             starts = [max(0.0, -o) for o in offsets]
             aligned_durs = [dur - starts[i] for i, dur in enumerate(durs)]
             common_dur = max(0.1, min(aligned_durs))
@@ -430,6 +439,9 @@ def main(root_dir: str, max_rows: int = -1, plot_taps: bool = False, plot_templa
             tile = GRID_SIZE[0] // 2, GRID_SIZE[1] // 2
             prepped = []
             for i, vid in enumerate(files):
+                if vid is None:
+                    prepped.append(None)
+                    continue
                 outv = os.path.join(td, f"prep{i}.mp4")
                 make_sync_cut(vid, outv, offset_s=offsets[i], cut_to_s=common_dur, scale_w=tile[0], scale_h=tile[1])
                 prepped.append(outv)
@@ -446,7 +458,7 @@ def main(root_dir: str, max_rows: int = -1, plot_taps: bool = False, plot_templa
 
 if __name__ == "__main__":
     if len(sys.argv) < 2:
-        print("Usage: python sync_grid_robust.py <rootdir> [<max_rows>] [--no-create-mosaic] [--plot-tap-selection] [--plot-templates] [--4k-export]")
+        print("Usage: python sync_grid_robust.py <rootdir> [<max_rows>] [--no-create-mosaic] [--plot-tap-selection] [--plot-templates] [--4k-export] [--allow-missing-files]")
         sys.exit(1)
     if len(sys.argv) > 2:
         try:
@@ -458,6 +470,7 @@ if __name__ == "__main__":
     no_create_mosaic = "--no-create-mosaic" in sys.argv[2:]
     plot_taps_opt = "--plot-tap-selection" in sys.argv[2:]
     plot_templates_opt = "--plot-templates" in sys.argv[2:]
+    allow_missing_opt = "--allow-missing-files" in sys.argv[2:]
     if "--4k-export" in sys.argv[2:]:
         GRID_SIZE = (3840, 2160)
-    main(sys.argv[1], max_rows, plot_taps_opt, plot_templates_opt, no_create_mosaic)
+    main(sys.argv[1], max_rows, plot_taps_opt, plot_templates_opt, no_create_mosaic, allow_missing_opt)

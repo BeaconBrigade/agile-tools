@@ -20,9 +20,9 @@ def generate_templates(root_dir: str, max_rows: int = -1):
                 print(f"Completed {count} rows; terminating")
                 quit()
             count += 1
-            res = get_files_and_verify(root_dir, colmap, row, idx)
+            files, cam_fps = get_files_and_verify(root_dir, colmap, row, idx)
 
-            if res is None:
+            if None in files or None in cam_fps:
                 print(f"[Row {idx}] fail")
             else:
                 print(f"[Row {idx}] pass :)")

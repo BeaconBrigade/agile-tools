@@ -58,10 +58,9 @@ def camera_movement_main(root_dir: str):
 
         colmap = detect_mmj_columns(df)
         for idx, row in df.iterrows():
-            res = get_files_and_verify(root_dir, colmap, row, idx)
-            if res is None:
+            files, _ = get_files_and_verify(root_dir, colmap, row, idx)
+            if None in files:
                 continue
-            files, _ = res
             run_files.append(files)
 
         # split files by camera
