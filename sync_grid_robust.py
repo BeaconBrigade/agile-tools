@@ -4,7 +4,7 @@
 Robust 4-way video sync by audio correlation with sanity checks.
 
 Usage:
-  python sync_grid_robust.py <rootdir> [<max_rows>] [--no-create-mosaic] [--plot-tap-selection] [--plot-templates]
+  python sync_grid_robust.py <rootdir> [<max_rows>] [--no-create-mosaic] [--plot-tap-selection] [--plot-templates] [--4k-export]
 
 Option summary:
 - <rootdir>:            Required; Must contain:
@@ -19,6 +19,8 @@ Option summary:
                         interacts.
 - plot-templates:       Plot what the four loaded templates used for tap detection look
                         like.
+- 4k-export:            Produces a mosaic with 4k resolution so each individual video
+                        is in its full 1080p source resolution.
 
 The sheet should have columns like "MMJ2 Video Name" (flexible headers).
 For tap detection the script needs either "templates.pkl" inside <rootdir>, or
@@ -444,7 +446,7 @@ def main(root_dir: str, max_rows: int = -1, plot_taps: bool = False, plot_templa
 
 if __name__ == "__main__":
     if len(sys.argv) < 2:
-        print("Usage: python sync_grid_robust.py <rootdir> [<max_rows>] [--no-create-mosaic] [--plot-tap-selection] [--plot-templates]")
+        print("Usage: python sync_grid_robust.py <rootdir> [<max_rows>] [--no-create-mosaic] [--plot-tap-selection] [--plot-templates] [--4k-export]")
         sys.exit(1)
     if len(sys.argv) > 2:
         try:
@@ -456,4 +458,6 @@ if __name__ == "__main__":
     no_create_mosaic = "--no-create-mosaic" in sys.argv[2:]
     plot_taps_opt = "--plot-tap-selection" in sys.argv[2:]
     plot_templates_opt = "--plot-templates" in sys.argv[2:]
+    if "--4k-export" in sys.argv[2:]:
+        GRID_SIZE = (3840, 2160)
     main(sys.argv[1], max_rows, plot_taps_opt, plot_templates_opt, no_create_mosaic)
