@@ -79,12 +79,13 @@ DIR_MAP = {
 }
 
 # negative because correlation is backwards
-# calculated offsets from the perspective of cam 1 and cam 3.
-_CAM_FRAME_OFFSETS_1 = np.array([0, -7.5, 0.833, -2])
-_CAM_FRAME_OFFSETS_3 = np.array([0, -6.667, 0, -2.333])
-# average of the two known cameras to create the side ones
-_CAM_FRAME_OFFSETS_24 = (_CAM_FRAME_OFFSETS_1+_CAM_FRAME_OFFSETS_3)/2
-CAM_FRAME_OFFSETS = [_CAM_FRAME_OFFSETS_1, _CAM_FRAME_OFFSETS_24, _CAM_FRAME_OFFSETS_3, _CAM_FRAME_OFFSETS_24]
+# calculated offsets when syncing from the perspective of each cam
+_CAM_FRAME_OFFSETS_1 = np.array([0, -7.5, 0.833, -2]) # cam 1 ref
+_CAM_FRAME_OFFSETS_2 = np.array([6.833, 0, 7.5, 4.833]) # cam 2 ref
+_CAM_FRAME_OFFSETS_3 = np.array([0, -6.667, 0, -2.333]) # cam 3 ref
+_CAM_FRAME_OFFSETS_4 = np.array([3, 3.5, -3.5, 0]) # cam 4 ref
+# average of the two known cameras to create the side one
+CAM_FRAME_OFFSETS = [_CAM_FRAME_OFFSETS_1, _CAM_FRAME_OFFSETS_2, _CAM_FRAME_OFFSETS_3, _CAM_FRAME_OFFSETS_4]
 
 # ------------------ Helpers ------------------
 def run(cmd: List[str], check=True, capture_output=False, text=False):
