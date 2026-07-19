@@ -4,7 +4,7 @@
 Robust 4-way video sync by audio correlation with sanity checks.
 
 Usage:
-  python sync_grid_robust.py <rootdir> [<max_rows>] [--no-create-mosaic] [--plot-tap-selection] [--plot-templates] [--4k-export] [--allow-missing-files]
+  python sync_grid_robust.py <rootdir> [<max_rows>] [--no-create-mosaic] [--plot-tap-selection] [--plot-templates] [--4k-export] [--allow-missing-files] [--save-offsets]
 
 Option summary:
 - <rootdir>:            Required; Must contain:
@@ -23,6 +23,10 @@ Option summary:
                         is in its full 1080p source resolution.
 - allow-missing-files:  Rather than skipping runs with missing videos/validation errors
                         program continues excluding only the videos which had errors.
+- save-offsets:         Saves the offset seconds for each camera and the common duration
+                        necessary for mosaic creation to a "<sheet_name>.csv". Stores
+                        whole row taken from the excel sheet including "MMJi offset_s"
+                        and "cut_to_s".
 
 The sheet should have columns like "MMJ2 Video Name" (flexible headers).
 For tap detection the script needs either "templates.pkl" inside <rootdir>, or
@@ -165,7 +169,6 @@ def envelope_audio(ref: np.ndarray, sr: int) -> np.ndarray:
     b, a = butter(4, 10/max_freq, btype='low') # pyright: ignore
     after = filtfilt(b, a, env)
     return after
-
 
 def cut_wav(ref: np.ndarray, sr: int, end_idx: int, seconds_before: float) -> np.ndarray:
     """Keep last seconds_before of track"""
@@ -314,7 +317,7 @@ def get_files_and_verify(root_dir: str, colmap, row, idx) -> tuple[list[str | No
     return files, cam_fps
 
 # ------------------ Main ------------------
-def main(root_dir: str, max_rows: int = -1, plot_taps: bool = False, plot_templates: bool = False, no_create_mosaic: bool = False, allow_missing: bool = False):
+def main(root_dir: str, max_rows: int = -1, plot_taps: bool = False, plot_templates: bool = False, no_create_mosaic: bool = False, allow_missing: bool = False, save_offsets: bool = False):
     ensure_ffmpeg()
     from filter_templates import get_templates, time_scored_normalized_matched_filter
     templates = get_templates(root_dir)
@@ -345,7 +348,7 @@ def main(root_dir: str, max_rows: int = -1, plot_taps: bool = False, plot_templa
 
         if count == max_rows:
             print(f"Completed {count} rows; terminating")
-            quit()
+            break
         count += 1
 
         files, cam_fps = get_files_and_verify(root_dir, colmap, row, idx)
@@ -432,15 +435,24 @@ def main(root_dir: str, max_rows: int = -1, plot_taps: bool = False, plot_templa
                 continue
             else:
                 print(f"[Row {idx}] Strong audio match (peaks {peaks}).")
-            if no_create_mosaic:
-                print(f"[Row {idx}] Skipping mosaic creation.")
-                continue
 
             # Compute aligned common duration
             durs = [float('inf') if v is None else get_duration_seconds(v) for v in files]
             starts = [max(0.0, -o) for o in offsets]
             aligned_durs = [dur - starts[i] for i, dur in enumerate(durs)]
             common_dur = max(0.1, min(aligned_durs))
+
+            if save_offsets:
+                # Save offsets in the row
+                df.at[idx, 'cut_to_s'] = common_dur
+                df.at[idx, 'MMJ1 offset_s'] = offsets[0]
+                df.at[idx, 'MMJ2 offset_s'] = offsets[1]
+                df.at[idx, 'MMJ3 offset_s'] = offsets[2]
+                df.at[idx, 'MMJ4 offset_s'] = offsets[3]
+
+            if no_create_mosaic:
+                print(f"[Row {idx}] Skipping mosaic creation.")
+                continue
 
             # Prepare per-video trimmed/padded
             tile = GRID_SIZE[0] // 2, GRID_SIZE[1] // 2
@@ -463,6 +475,11 @@ def main(root_dir: str, max_rows: int = -1, plot_taps: bool = False, plot_templa
             make_grid(prepped, out_path, grid_size=GRID_SIZE, cut_to_s=common_dur, take_audio_from=ref_idx, mute=False)
             print(f"[Row {idx}] OK → {out_path}")
 
+    if save_offsets:
+        path = os.path.join(root_dir, 'offsets.csv')
+        print(f"Saving offsets to {path}")
+        df.to_csv(path, index=False)
+
 if __name__ == "__main__":
     if len(sys.argv) < 2:
         print("Usage: python sync_grid_robust.py <rootdir> [<max_rows>] [--no-create-mosaic] [--plot-tap-selection] [--plot-templates] [--4k-export] [--allow-missing-files]")
@@ -478,6 +495,7 @@ if __name__ == "__main__":
     plot_taps_opt = "--plot-tap-selection" in sys.argv[2:]
     plot_templates_opt = "--plot-templates" in sys.argv[2:]
     allow_missing_opt = "--allow-missing-files" in sys.argv[2:]
+    save_offsets_opt = "--save-offsets" in sys.argv[2:]
     if "--4k-export" in sys.argv[2:]:
         GRID_SIZE = (3840, 2160)
-    main(sys.argv[1], max_rows, plot_taps_opt, plot_templates_opt, no_create_mosaic, allow_missing_opt)
+    main(sys.argv[1], max_rows, plot_taps_opt, plot_templates_opt, no_create_mosaic, allow_missing_opt, save_offsets_opt)
