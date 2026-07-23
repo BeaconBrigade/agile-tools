@@ -476,7 +476,7 @@ def main(root_dir: str, max_rows: int = -1, plot_taps: bool = False, plot_templa
             print(f"[Row {idx}] OK → {out_path}")
 
     if save_offsets:
-        path = os.path.join(root_dir, 'offsets.csv')
+        path = os.path.join(root_dir, f"{sheet_name}_offsets.csv")
         print(f"Saving offsets to {path}")
         df.to_csv(path, index=False)
 

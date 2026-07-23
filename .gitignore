@@ -2,7 +2,7 @@
 **/__pycache__
 /venv
 ~*.xlsx
-**/offsets.csv
+**/*_offsets.csv
 
 # the videos take up a lot of space
 /mosaic
