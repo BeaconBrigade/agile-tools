@@ -114,15 +114,23 @@ def create_obstacle_boundaries(root_dir: str, df: pd.DataFrame) -> list[dict]:
                     break
         if len(frames) != 4:
             print(f"[Row {idx}] skipping due to previous errors.")
+            continue
+        # make sure the old questions are gone
+        cv2.destroyAllWindows()
 
         for frame, box in zip(frames, boxes):
+            drawing = frame.copy()
             while True:
-                roi = cv2.selectROI("Draw obstacle boundary. (Press 'c' when done)", frame)
+                roi = cv2.selectROI("Draw obstacle boundary. (Press 'c' when done)", drawing)
                 if roi == (0, 0, 0, 0):
                     break
                 obstacle_type = ask_for_obstacle_type()
                 if obstacle_type is None:
                     continue
+                roi = np.array(roi)
+                # draw the rectangles in blue as a visual aid
+                cv2.rectangle(drawing, tuple(roi[:2]), tuple(roi[:2]+roi[2:]), (255, 0, 0), 2)
+                cv2.putText(drawing, obstacle_type, (roi[0]+roi[2]-len(obstacle_type)*16, roi[1]-12), cv2.FONT_HERSHEY_COMPLEX, 1.0, (255, 0, 0), 1)
                 print("Identified", obstacle_type, "at", roi)
                 box["class"].append((roi, obstacle_type))
                 cv2.destroyAllWindows()
