@@ -63,33 +63,34 @@ def find_obstacle_timings_main(root_dir, sheet_idx):
             full_ref_frame = cam["frame"]
             full_ref_frame = cv2.cvtColor(full_ref_frame, cv2.COLOR_BGR2GRAY)
             # ranges by box
-            cam_ranges = []
-            for (x, y, w, h), obstacle_type in cam["class"]:
-                # restart the video each time we go through
-                vid.set(cv2.CAP_PROP_POS_FRAMES, 0)
-                ref_frame = full_ref_frame[y:y+h, x:x+w]
-                # score by frame
-                scores = []
-                while vid.isOpened():
-                    success, cmp_frame = vid.read()
-                    if not success:
-                        print(f"[Row {idx}][Cam {j+1}][Box: ({x},{y},{w},{h})] error reading frame {len(scores)}")
-                        break
-                    cmp = cv2.cvtColor(cmp_frame, cv2.COLOR_BGR2GRAY)
-                    cmp = cmp[y:y+h, x:x+w]
-                    diff = cv2.absdiff(ref_frame, cmp)
+            box_scores = [(ty, []) for _, ty in cam["class"]]
+            frame_count = 0
+            # get frame scores for each box frame by frame
+            while vid.isOpened():
+                success, cmp_frame = vid.read()
+                if not success:
+                    print(f"[Row {idx}][Cam {j+1}] error reading frame {frame_count}")
+                    break
+                frame_count += 1
+                cmp = cv2.cvtColor(cmp_frame, cv2.COLOR_BGR2GRAY)
+                for i, ((x, y, w, h), obstacle_type) in enumerate(cam["class"]):
+                    ref_frame = full_ref_frame[y:y+h, x:x+w]
+                    cmp_frame = cmp[y:y+h, x:x+w]
+                    diff = cv2.absdiff(ref_frame, cmp_frame)
 
                     # map differing pixels above the threshold to 255 else 0
                     _, mask = cv2.threshold(diff, PIXEL_CUTOFF, 255, cv2.THRESH_BINARY)
                     # compute the similarity score as the average 'different' pixels
-                    scores.append(mask.mean())
+                    box_scores[i][1].append(mask.mean())
+            # go through each box again and find sequences of time where the roi is disturbed
+            cam_ranges = []
+            for obstacle_type, scores in box_scores:
                 # find time ranges where score is above threshold
                 mask = np.array(scores) > SCORE_THRESHOLD
-                print(mask)
                 min_length = int(MIN_SEQUENCE_LENGTH_S * cam_fps[j]) #pyright: ignore
                 sequences = repeated_sequence_indices(mask, val=True, min_length=min_length)
                 # make sure all sequences are aligned by camera
-                sequences += offsets[j] * cam_fps[j]
+                sequences += int(offsets[j] * cam_fps[j])
                 cam_ranges.append({"class": obstacle_type, "sequences": sequences})
             run_ranges.append(cam_ranges)
         course_ranges.append(run_ranges)
