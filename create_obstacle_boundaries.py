@@ -22,7 +22,7 @@ import cv2
 import pickle
 from sync_grid_robust import *
 
-CLASSIFICATIONS = ["dogwalk", "jump", "tunnel", "teeter", "a-frame", "weaves"]
+CLASSIFICATIONS = ["dogwalk", "jump", "tunnel", "teeter", "aframe", "weave"]
 
 def ask_for_obstacle_type() -> str | None:
     print("Which obstacle was it? Type q to cancel")

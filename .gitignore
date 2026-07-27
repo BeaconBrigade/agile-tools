@@ -6,4 +6,6 @@
 
 # the videos take up a lot of space
 /mosaic
+/refine
+/Collar\ Data/
 /MMJ*/*.MP4

@@ -1,7 +1,24 @@
 #!/usr/bin/env python3
 
 """
+Script to generate estimates of when obstacles are being taken for a
+particular sheet from the Excel file using the bounding boxes created
+from `create_obstacle_boundaries.py`. Outputs frame indices for each camera's
+video by run of when an obstacle might have been taken.
 
+Usage: find_obstacle_timings.py <rootdir> <sheet_idx>
+
+rootdir: same as sync_grid_robust.py
+sheet_idx: same as create_obstacle_boundaries.py
+
+Saves the time ranges to <rootdir>/<sheet_name>_timings.pkl
+
+The file contains a list with an element for each run. For each run there's:
+    - a list for each camera on that run:
+        - a list of dictionaries for each time sequence with fields:
+            - class: the obstacle type
+            - sequences: a list of [star, end) tuples indicating ranges when
+                         the obstacle might have been taken
 """
 
 OFFSET_COL_MAP = ["MMJ1 offset_s", "MMJ2 offset_s", "MMJ3 offset_s", "MMJ4 offset_s"]
