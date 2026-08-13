@@ -4,7 +4,7 @@
 Script to set up filesystem under <rootdir>/refine/ for the modified MMData
 tool to manually fix the time ranges.
 
-Usage: refini_timings_dir_setup.py <rootdir>
+Usage: refine_timings_dir_setup.py <rootdir>
 
 Requires <rootdir>/<sheet_name>_timings.pkl files for each sheet in the excel
 file as well sync_grid_robust.py run with --save-offsets.
@@ -82,6 +82,6 @@ def refine_main(root_dir: str):
 
 if __name__ == "__main__":
     if len(sys.argv) < 2:
-        print("Usage: refini_timings_dir_setup.py <rootdir>")
+        print("Usage: refine_timings_dir_setup.py <rootdir>")
         sys.exit(1)
     refine_main(sys.argv[1])

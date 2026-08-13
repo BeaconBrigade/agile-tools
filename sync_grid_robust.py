@@ -48,7 +48,7 @@ Hardcoded parameters:
   GRID_SIZE = (1920, 1080)
   MAX_SHIFT_S = 50.0
   MIN_FPS = 30.0
-  MIN_PEAK = 0.50  # normalized peak corr threshold (heuristic)
+  MIN_PEAK = 0.30  # normalized peak corr threshold (heuristic)
   CAM_FRAME_OFFSETS taken from the excel sheet # mean sync error based on visual methods from two different perspectives
 """
 
@@ -73,7 +73,7 @@ SAMPLERATE = 22050
 GRID_SIZE = (1920, 1080)
 MAX_SHIFT_S = 50.0
 MIN_FPS = 30.0
-MIN_PEAK = 0.50
+MIN_PEAK = 0.30
 
 DIR_MAP = {
     "1": "MMJ 1 GoPro",
